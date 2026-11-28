@@ -357,8 +357,9 @@ with a red X, which goes away at the first redraw once it's back online. The mar
 refresh of its own. It doesn't appear when the router is up but the internet is down, or in low
 power mode, where Wi-Fi is turned off deliberately.
 
-Sometimes a Raspberry Pi stays on its network while nothing gets through. A watchdog checks for the
-internet every minute. After 20 minutes without it, the frame turns its Wi-Fi off and on. After 90,
+Sometimes a Raspberry Pi stays on its network while nothing gets through, or its Wi-Fi chip drops
+out altogether. A watchdog checks for the internet every minute. After 20 minutes without it, the
+frame turns its Wi-Fi off and on, or reloads the Wi-Fi driver if the chip has dropped out. After 90,
 if the problem looks like the frame's own rather than the house's internet, it restarts itself, at
 most every 6 hours.
 
@@ -575,7 +576,7 @@ and another coastline would need its own versions.
 - **The harbor chart is not for navigation.**
 - **The clock needs the network after a power cut** until an RTC coin cell is fitted.
 - **Wi-Fi setup is new.** On the frame, the QR code was up 39 seconds after the button was held, and an Android phone joined from it. An iPhone, and joining a network from the setup page, haven't been tested yet.
-- **The Wi-Fi watchdog is new.** Its checks run every minute, but a reset or a restart hasn't happened on the frame yet. Wi-Fi power saving is off for it, which costs a little battery time.
+- **The Wi-Fi watchdog is new.** Its checks run every minute, but a reset or a restart hasn't happened on the frame yet, nor a reload of the Wi-Fi driver for a chip that drops out, which once kept the frame offline for 11 days until it was switched off and on. Wi-Fi power saving is off for it, which costs a little battery time.
 
 ---
 

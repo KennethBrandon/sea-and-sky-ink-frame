@@ -147,4 +147,5 @@ def test_wifi_power_saving_goes_off_and_the_journal_is_kept(deploy):
     assert "systemctl restart systemd-journald" in remote
     repo = Path(__file__).resolve().parents[1]
     assert "wifi.powersave = 2" in (repo / "deploy" / "network" / "photopainter-wifi.conf").read_text()
-    assert "Storage=persistent" in (repo / "deploy" / "journald" / "90-photopainter.conf").read_text()
+    journal = (repo / "deploy" / "journald" / "90-photopainter.conf").read_text()
+    assert "Storage=persistent" in journal and "SystemMaxUse=1G" in journal

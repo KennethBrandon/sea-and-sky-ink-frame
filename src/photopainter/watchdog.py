@@ -7,10 +7,17 @@ NetworkManager rejoins a network that comes back (`hotspot.py`), but it doesn't 
 connection that's up and passes nothing, and it can give up on a network after failed reconnects.
 This does what the Viewer shouldn't have to.
 
+From 2026-11-16 the frame was off for 11 more days, another way: the Wi-Fi chip dropped out and
+`wlan0` vanished (tailscaled's log: "no interfaces up"), with the Pi running and refreshing the
+whole time, until it was switched off and on. This read a missing `wlan0` as a machine with no
+Wi-Fi, like the Mac, and stood down without a line in its log; so did the no-Wi-Fi mark. On a Pi
+a missing `wlan0` now counts as off Wi-Fi (`hotspot.link_up`), and as the frame's own fault.
+
 **Every tick** (on the Pi, and not while Wi-Fi is off or busy on purpose: low power, the setup
 hotspot, a nearly flat battery) it checks, cheapest first:
 
-- *link*: on a Wi-Fi network with an address (`hotspot.link_up`); on none, there's no internet;
+- *link*: on a Wi-Fi network with an address (`hotspot.link_up`); on none, there's no internet,
+  and *interface* says whether `wlan0` is there at all;
 - *dns* and *internet*: the names in `HOSTS`, the frame's own data sources, resolve, and a TCP
   connection to one of them opens. Nothing is sent over it. All within `INTERNET_WAIT_S`;
 - *route*: only when the names don't resolve, a connection to an address remembered from the
@@ -28,10 +35,13 @@ restart ends it. With no internet the tick doesn't fetch: every fetch would fail
 1. No internet for `RESET_AFTER`: *reset* Wi-Fi (`Pi.reset`). The radio goes off and on, which
    takes the chip down and up and sends NetworkManager looking again. If that doesn't put the frame
    on a network within `REJOIN_WAIT_S`, it joins the strongest saved network it hears by name,
-   which gets past NetworkManager having given up on it. Again every `RESET_EVERY` while it lasts.
+   which gets past NetworkManager having given up on it. With `wlan0` gone there's no radio to
+   switch, so the Wi-Fi driver (`DRIVER`) is unloaded and loaded again instead, which brings the
+   interface back if the chip answers. Again every `RESET_EVERY` while it lasts.
 2. Still no internet `REBOOT_AFTER` after it went, a reset already tried, and the fault looks like
    the frame's own (`fault()`): its router doesn't answer, or names don't resolve while the way out
-   works, or it's on no network while a saved one is in range. Then it *restarts* the Pi, once
+   works, or it's on no network while a saved one is in range, or its radio hears no networks at
+   all, or `wlan0` is gone. Then it *restarts* the Pi, once
    it has been up `MIN_UPTIME` and the watchdog hasn't restarted it in the last `REBOOT_EVERY`.
    The restart comes at the very end of the tick, after the panel has gone to sleep and
    status.json is on disk.
@@ -39,7 +49,9 @@ restart ends it. With no internet the tick doesn't fetch: every fetch would fail
 A router that answers while the way out doesn't is the house's internet, which neither step can
 fix: a reset every `RESET_EVERY` is the most it gets, never a restart, which would also cost the
 frame its clock until the internet's back (no RTC yet, H2; until NTP sets it the tick shows only
-photos). With the router off nobody hears a saved network, so no restart either.
+photos). With the router off the radio still hears the neighbors' networks, if not a saved one,
+so no restart either. A radio that hears nothing at all is broken, or far from anyone with its
+router off, where a restart every `REBOOT_EVERY` does no harm.
 `/boot/firmware/photopainter-no-watchdog` turns both steps off; the checks and the log go on.
 
 `--fake-panel` uses `Fake`, driven by `fake_wifi.json` (see `Fake`), and only logs the steps.
@@ -75,6 +87,10 @@ REBOOT_EVERY = timedelta(hours=6)
 MIN_UPTIME = timedelta(minutes=30)
 REJOIN_WAIT_S = 30  # after the radio comes back on, how long NetworkManager gets to find a network
 JOIN_WAIT_S = 30  # `nmcli --wait` for joining a network by name
+DRIVER = "brcmfmac"  # the Pi Zero 2 W's Wi-Fi; a vendor module (brcmfmac_cyw) holds it
+INTERFACE_WAIT_S = 15  # after the driver loads, how long wlan0 gets to appear
+SYS_NET = Path("/sys/class/net")
+SYS_MODULE = Path("/sys/module")
 MAX_ADDRESSES = 4  # addresses remembered for the route check
 NO_WATCHDOG = Path("/boot/firmware/photopainter-no-watchdog")
 PROC_ROUTE = Path("/proc/net/route")
@@ -94,6 +110,7 @@ class Check:
     route: bool | None = None  # (names failed) a connection to a remembered address opened
     router: bool | None = None  # (no internet) the default gateway answered a ping
     address: str | None = None  # the address that answered, to remember
+    interface: bool | None = None  # (on no network) wlan0 is there at all
 
 
 @dataclass(frozen=True)
@@ -116,7 +133,7 @@ class Watch(Protocol):
     def uptime_s(self) -> float | None: ...
     def radio(self) -> Radio: ...
     def check(self, remembered: list[str]) -> Check: ...
-    def heard_saved(self) -> bool: ...
+    def heard(self) -> tuple[bool, bool]: ...  # (any network at all, a saved one)
     def reset(self) -> str: ...  # what it did, for the log
     def reboot(self) -> None: ...
 
@@ -151,11 +168,17 @@ def pause(prev: dict | None) -> dict:
     return _state(None, None, _when(prev.get("reboot_at")), remembered(prev))
 
 
-def fault(check: Check, heard_saved: Callable[[], bool]) -> str | None:
+def fault(check: Check, heard: Callable[[], tuple[bool, bool]]) -> str | None:
     """Why the frame itself looks at fault, or None when it looks like the house's internet (or
-    can't say). `heard_saved` scans, so it's only asked when the frame is on no network."""
+    can't say). `heard` scans, so it's only asked when the frame is on no network with its
+    interface there."""
     if check.link is False:
-        return "on no network with a saved one in range" if heard_saved() else None
+        if check.interface is False:
+            return "its Wi-Fi interface is gone"
+        anything, saved = heard()
+        if saved:
+            return "on no network with a saved one in range"
+        return None if anything else "its radio hears no networks at all"
     if check.link is not True or check.internet is not False:
         return None
     if check.router is False:
@@ -168,7 +191,7 @@ def fault(check: Check, heard_saved: Callable[[], bool]) -> str | None:
 
 
 def decide(prev: dict | None, check: Check, now: datetime, *, uptime_s: float | None, enabled: bool,
-           heard_saved: Callable[[], bool]) -> tuple[dict, Step | None]:
+           heard: Callable[[], tuple[bool, bool]]) -> tuple[dict, Step | None]:
     """The new status.json `wifi.watchdog` and the step to take, if any (see the module docstring)."""
     prev = prev if isinstance(prev, dict) else {}
     addresses = remembered(prev)
@@ -194,7 +217,7 @@ def decide(prev: dict | None, check: Check, now: datetime, *, uptime_s: float | 
     if (reset_at is not None and offline >= REBOOT_AFTER and uptime_s is not None
             and uptime_s >= MIN_UPTIME.total_seconds()
             and (reboot_at is None or now - reboot_at >= REBOOT_EVERY)):  # one in the future blocks too
-        why = fault(check, heard_saved)
+        why = fault(check, heard)
         if why is not None:
             return {**out, "reboot_at": now}, Step("reboot", why)
     if offline >= RESET_AFTER and (reset_at is None or now - reset_at >= RESET_EVERY):
@@ -203,7 +226,10 @@ def decide(prev: dict | None, check: Check, now: datetime, *, uptime_s: float | 
 
 
 def log_line(stamp: datetime, radio: Radio, check: Check, note: str) -> str:
-    """One `wifi.csv` line (no newline). Commas in a network's name become spaces."""
+    """One `wifi.csv` line (no newline). Commas in a network's name become spaces. A missing
+    `wlan0` goes in the note, ahead of anything done about it."""
+    if check.interface is False:
+        note = "; ".join(n for n in (f"no {hotspot.IFACE}", note) if n)
 
     def flag(value: bool | None) -> str:
         return "" if value is None else "1" if value else "0"
@@ -322,12 +348,17 @@ class Pi:
     """The real thing. sudo needs no password for `pi` (CLAUDE.md); `iw` is in /usr/sbin."""
 
     def __init__(self, run: Callable[..., subprocess.CompletedProcess] | None = None,
-                 sleep: Callable[[float], None] = time.sleep, link: Callable[[], bool | None] = hotspot.link_up):
+                 sleep: Callable[[float], None] = time.sleep, link: Callable[[], bool | None] = hotspot.link_up,
+                 sys_net: Path = SYS_NET, sys_module: Path = SYS_MODULE):
         self.run = run or (lambda argv, timeout=30: subprocess.run(
             argv, capture_output=True, text=True, timeout=timeout, check=False))
         self.sleep = sleep
         self.link = link
+        self.sys_net, self.sys_module = sys_net, sys_module
         self._scan: list[dict] | None = None
+
+    def _interface(self) -> bool:
+        return (self.sys_net / hotspot.IFACE).exists()
 
     def enabled(self) -> bool:
         return not NO_WATCHDOG.exists()
@@ -356,7 +387,7 @@ class Pi:
         if link is None:
             return Check()
         if not link:  # on no network: no internet, nothing more to check
-            return Check(link=False, internet=False)
+            return Check(link=False, internet=False, interface=self._interface())
         dns, internet, route, address = _within(INTERNET_WAIT_S, lambda: reach(HOSTS, remembered_),
                                                 (False, False, None, None))
         router = None
@@ -375,43 +406,77 @@ class Pi:
             self._scan = hotspot.Nmcli(run=self.run).scan()
         return self._scan
 
-    def heard_saved(self) -> bool:
+    def heard(self) -> tuple[bool, bool]:
+        scan = self._heard()
         try:
-            return best_saved(self._heard(), wifi.saved(run=self.run)) is not None
+            saved = best_saved(scan, wifi.saved(run=self.run)) is not None
         except wifi.WifiFailed as exc:
             log.warning("watchdog: couldn't list the saved networks: %s", exc)
-            return False
+            saved = False
+        return bool(scan), saved
 
-    def _nmcli(self, *args: str, timeout: float = 30) -> str | None:
+    def _sudo(self, *argv: str, timeout: float = 30) -> str | None:
         """None if it worked, else why not."""
         try:
-            done = self.run(["sudo", "-n", "nmcli", *args], timeout=timeout)
+            done = self.run(["sudo", "-n", *argv], timeout=timeout)
         except (OSError, subprocess.SubprocessError) as exc:
             return str(exc)
         return None if done.returncode == 0 else (done.stderr.strip() or f"exit {done.returncode}")
 
-    def reset(self) -> str:
-        for onoff in ("off", "on"):
-            problem = self._nmcli("radio", "wifi", onoff)
+    def _nmcli(self, *args: str, timeout: float = 30) -> str | None:
+        return self._sudo("nmcli", *args, timeout=timeout)
+
+    def _reload_driver(self) -> str | None:
+        """Unload the Wi-Fi driver, with the vendor module that holds it, and load it again, which
+        loads the vendor module too. None if it loaded, else why not."""
+        module = self.sys_module / DRIVER
+        if module.exists():
+            try:
+                holders = sorted(p.name for p in (module / "holders").iterdir())
+            except OSError:
+                holders = []
+            problem = self._sudo("modprobe", "-r", *holders, DRIVER)
             if problem:
-                return f"radio {onoff} failed: {problem}"
+                return f"couldn't unload it: {problem}"
             self.sleep(2)
+        problem = self._sudo("modprobe", DRIVER)
+        return f"couldn't load it: {problem}" if problem else None
+
+    def reset(self) -> str:
+        if self._interface():
+            for onoff in ("off", "on"):
+                problem = self._nmcli("radio", "wifi", onoff)
+                if problem:
+                    return f"radio {onoff} failed: {problem}"
+                self.sleep(2)
+            did = "radio off and on"
+        else:  # no radio to switch: the chip has dropped out
+            problem = self._reload_driver()
+            if problem:
+                return f"Wi-Fi driver reload failed: {problem}"
+            for _ in range(INTERFACE_WAIT_S // 3):
+                if self._interface():
+                    break
+                self.sleep(3)
+            if not self._interface():
+                return f"Wi-Fi driver reloaded, still no {hotspot.IFACE}"
+            did = "Wi-Fi driver reloaded"
         for _ in range(REJOIN_WAIT_S // 3):
             if self.link():
-                return f"radio off and on, back on {self.radio().ssid or 'a network'}"
+                return f"{did}, back on {self.radio().ssid or 'a network'}"
             self.sleep(3)
         self._scan = None
         try:
             target = best_saved(self._heard(), wifi.saved(run=self.run))
         except wifi.WifiFailed as exc:
-            return f"radio off and on, still off; couldn't list the saved networks: {exc}"
+            return f"{did}, still off; couldn't list the saved networks: {exc}"
         if target is None:
-            return "radio off and on, still off; no saved network in range"
+            return f"{did}, still off; no saved network in range"
         problem = self._nmcli("--wait", str(JOIN_WAIT_S), "connection", "up", "uuid", target.uuid,
                               timeout=JOIN_WAIT_S + 10)
         if problem:
-            return f"radio off and on, still off; couldn't join {target.ssid}: {problem}"
-        return f"radio off and on, then joined {target.ssid}"
+            return f"{did}, still off; couldn't join {target.ssid}: {problem}"
+        return f"{did}, then joined {target.ssid}"
 
     def reboot(self) -> None:
         self.run(["sudo", "-n", "systemctl", "reboot"], timeout=30)
@@ -421,9 +486,11 @@ class Fake:
     """`--fake-panel`: `fake_wifi.json` in the state dir, shared with `hotspot.FakeNetwork`. No file,
     or no `connected` in it: no radio, like the Mac, and the watchdog stays out of it. Otherwise
     `connected` is the link and, all true unless set, `internet`, `dns` (defaults to `internet`),
-    `router`, `route`, `heard` (a saved network in range), `watchdog` (on); `uptime_s` (2 h unless
-    set). A reset counts up `resets` and, with `"reset_fixes": true`, brings the internet back;
-    a restart sets `rebooted_at`. Nothing real happens."""
+    `router`, `route`, `heard` (a saved network in range), `heard_any` (any network at all),
+    `interface` (wlan0 is there; false means off Wi-Fi, so set `connected` false too for the mark),
+    `watchdog` (on); `uptime_s` (2 h unless set). A reset counts up `resets` and, with
+    `"reset_fixes": true`, brings the internet back (and wlan0); a restart sets `rebooted_at`.
+    Nothing real happens."""
 
     def __init__(self, folder: Path):
         self.path = folder / hotspot.FAKE_FILE
@@ -448,10 +515,12 @@ class Fake:
 
     def check(self, remembered_: list[str]) -> Check:
         link = self._read().get("connected")
+        if self._get("interface", True) is False:
+            return Check(link=False, internet=False, interface=False)
         if not isinstance(link, bool):
             return Check()
         if not link:
-            return Check(link=False, internet=False)
+            return Check(link=False, internet=False, interface=True)
         internet = self._get("internet", True)
         dns = self._get("dns", internet)
         return Check(link=True, dns=dns, internet=internet,
@@ -459,15 +528,22 @@ class Fake:
                      router=None if internet else self._get("router", True),
                      address="192.0.2.1" if internet else None)
 
-    def heard_saved(self) -> bool:
-        return self._get("heard", True)
+    def heard(self) -> tuple[bool, bool]:
+        saved = self._get("heard", True)
+        return self._get("heard_any", True) or saved, saved
 
     def reset(self) -> str:
         data = self._read()
+        gone = data.get("interface") is False
         fields: dict[str, Any] = {"resets": int(data.get("resets") or 0) + 1}
         if data.get("reset_fixes") is True:
             fields["internet"] = True
+            if gone:
+                fields.update(interface=True, connected=True)
         state.write_json(self.path, {**data, **fields})
+        if gone:
+            log.info("watchdog (not applied here): modprobe -r %s, modprobe %s", DRIVER, DRIVER)
+            return "Wi-Fi driver reloaded (simulated)"
         log.info("watchdog (not applied here): nmcli radio wifi off, on")
         return "radio off and on (simulated)"
 
