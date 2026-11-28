@@ -61,7 +61,15 @@ def test_on_wifi_means_associated_with_an_address(tmp_path, monkeypatch, opersta
 
 
 def test_no_radio_says_it_cant_tell(tmp_path):
-    assert hotspot.link_up(sys_net=tmp_path) is None
+    assert hotspot.link_up(sys_net=tmp_path, model=tmp_path / "model") is None  # the Mac
+
+
+def test_a_pi_with_no_wlan0_is_off_wifi(tmp_path):
+    model = tmp_path / "model"
+    model.write_bytes(b"Raspberry Pi Zero 2 W Rev 1.0\x00")  # its driver lost the chip (2026-11-16)
+    assert hotspot.link_up(sys_net=tmp_path, model=model) is False
+    model.write_bytes(b"Some Other Board\x00")
+    assert hotspot.link_up(sys_net=tmp_path, model=model) is None
 
 
 def test_the_mark_waits_out_a_routers_reboot():

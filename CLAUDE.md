@@ -37,7 +37,7 @@ and a nearly flat one settles on a photo (`hardware/battery.py`, 2026-11-04;
 can't wake the Pi (see "Power and battery rules"). Two buttons on the back step through the
 schedule's screens, a long press of forward switches to photos only and back, and both held turn
 low power on or off (`buttons.py`, wired 2026-11-06). A watchdog gets the frame back online by itself
-when its connection is stuck (`watchdog.py`, H10, 2026-11-15). The RTC coin cell is still to do (H2).
+when its connection is stuck (`watchdog.py`, H10, 2026-11-15) or its Wi-Fi chip drops out (H11, 2026-11-27). The RTC coin cell is still to do (H2).
 Sections marked *(planned)* describe intended design; keep this file true to what
 is actually in the repo.
 
@@ -229,7 +229,7 @@ deploy/systemd/     # photopainter-tick.service + .timer (every minute, on the m
                     #   photopainter-buttons.service (the buttons, as pi)
 deploy/network/     # photopainter-captive.conf: the hotspot's DNS answers every name with the frame;
                     #   photopainter-wifi.conf: Wi-Fi power saving off (NetworkManager conf.d)
-deploy/journald/    # 90-photopainter.conf: the journal kept across restarts, 100 MB at most
+deploy/journald/    # 90-photopainter.conf: the journal kept across restarts, 1 GB at most
 docs/               # hardware.md, pi-setup.md; images/ (README.md's pictures, not deployed; samples/
                     #   are public-domain photos, credited in README.md: personal photos stay out of git)
 ```
@@ -684,8 +684,8 @@ and the frame stays plugged in (PRD.md D1). What's built:
   router only when that fails, and adds a line to `wifi.csv`. 20 minutes without the internet: a
   Wi-Fi reset (radio off and on, then the strongest saved network it hears, by name), again every
   2 h. 90 minutes, a reset tried, and the fault the frame's own (its router silent, names failing
-  while a remembered address answers, or on no network with a saved one in range): a restart, after
-  30 minutes up and at most every 6 h. Never a restart for the house's internet, which a restart
+  while a remembered address answers, on no network with a saved one in range, a radio that hears no
+  networks at all, or `wlan0` gone): a restart, after 30 minutes up and at most every 6 h. Never a restart for the house's internet, which a restart
   can't fix and which would cost the clock until NTP is back (photos only, no RTC yet). With no
   internet the tick doesn't fetch. Paused in low power, with the setup hotspot up and on a nearly
   flat battery. `deploy.sh` also turns Wi-Fi power saving off (on by default on the Pi, a known
@@ -694,6 +694,16 @@ and the frame stays plugged in (PRD.md D1). What's built:
   simulate it: `echo '{"connected": true, "internet": false, "router": false}' > $S/fake_wifi.json`,
   then `tick --fake-panel --at` a minute apart (`watchdog.Fake` lists the other switches). A reset
   and a restart haven't happened on the Pi yet.
+  From 2026-11-16 the frame was off for 11 more days a different way, until it was switched off and
+  on: the Wi-Fi chip dropped out and `wlan0` vanished, the Pi running and refreshing throughout. The
+  watchdog read a missing `wlan0` as no radio, like the Mac, and stood down without a line in
+  `wifi.csv`; the red X did the same. Found from tailscaled's unsent-log buffer
+  (`/var/lib/tailscale/tailscaled.log*.txt`, "no interfaces up" for 11 days), since the 100 MB journal
+  had already dropped the start (now 1 GB). On a Pi a missing `wlan0` now counts as off Wi-Fi
+  (`hotspot.link_up`, `on_a_pi`): the mark after 10 minutes, then a reset that reloads the Wi-Fi driver
+  (`modprobe -r brcmfmac_cyw brcmfmac`, `modprobe brcmfmac`), then the restart. The reload has only
+  been dry-run on the Pi (`modprobe -n`), and whether a restart without a power cut brings the chip back
+  isn't known. Simulate it with `{"connected": false, "interface": false}`.
 - **Help on the dashboard** (Owner, 2026-11-07): a box saying in plain words what the buttons do, for
   the Viewer, with a drawing of the frame's back, measured from the Owner's photo: the black plate, the
   Pi, the stand and the buttons to scale (`docs/hardware.md` "Buttons"). Their labels sit above the frame

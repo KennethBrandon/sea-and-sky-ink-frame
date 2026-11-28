@@ -120,6 +120,7 @@ default works out to 6 refreshes an hour by day and 1 at night.
 | A screen fails to render | Shows the previous image; reports the error; tries again next tick |
 | No Wi-Fi | Keeps going, as with no internet, and reconnects by itself: an outage never needs anyone. After 10 min, screens drawn from then on carry a small mark (D14) |
 | Wi-Fi up, nothing getting through | The watchdog (`watchdog.py`, H10): with no internet for 20 min it resets Wi-Fi, and after 90 min, if the fault is the frame's own and not the house's internet, it restarts the Pi (at most every 6 h). Each minute's check goes in `wifi.csv` |
+| The Wi-Fi chip drops out (`wlan0` gone) | Counts as no Wi-Fi: the mark after 10 min, then the watchdog reloads the Wi-Fi driver at 20 min and restarts the Pi at 90 (H11) |
 | New router, new password or new house | The same, until someone holds the Back button: a hotspot and a QR code set up the new network from a phone (`hotspot.py`, H4) |
 | Web server crashes | Schedule keeps running (separate process); systemd restarts the server |
 
@@ -829,6 +830,7 @@ reflection-free RAW photo, for a better green.
 | H8 | Buttons: forward and back through the schedule, a long press for photos only, both held for low power (`buttons.py`, `photopainter-buttons.service`) | H7 | done (2026-11-06): wired to P1 and running. The low-power mark's look and place are the defaults until the Owner picks |
 | H9 | Help on the dashboard: what the buttons do, in words and a drawing of the frame's back (`web/static/`) | H8 | done (2026-11-07) |
 | H10 | Wi-Fi watchdog: an internet check each minute into `wifi.csv`, a Wi-Fi reset and then a restart when the frame's connection is stuck; Wi-Fi power saving off; the journal kept across restarts (`watchdog.py`, `deploy/`) | H4 | built (2026-11-15), after a 3½-day outage at the Viewer's house that a restart ended |
+| H11 | The watchdog's blind spots: on a Pi a missing `wlan0` counts as off Wi-Fi (the mark, a driver reload, a restart), a radio that hears no networks at all counts as the frame's fault, and the journal holds 1 GB (`hotspot.link_up`, `watchdog.py`) | H10 | built (2026-11-27), after an 11-day outage from 2026-11-16 where the chip dropped out and the watchdog stood down |
 
 - **H1:** install from Tailscale's apt repo; disable key expiry for this device in the admin
   console; dashboard and SSH reachable from the Owner's phone on cellular. Document in

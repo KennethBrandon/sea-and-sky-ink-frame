@@ -29,12 +29,12 @@ def at(minutes: float) -> datetime:
     return START + timedelta(minutes=minutes)
 
 
-def never_heard() -> bool:
+def never_heard() -> tuple[bool, bool]:
     raise AssertionError("scanned when it didn't need to")
 
 
 def run(prev, check, minutes, *, uptime_s=UP, enabled=True, heard=never_heard):
-    return decide(prev, check, at(minutes), uptime_s=uptime_s, enabled=enabled, heard_saved=heard)
+    return decide(prev, check, at(minutes), uptime_s=uptime_s, enabled=enabled, heard=heard)
 
 
 def through(check, minutes, prev=None, **kw):
@@ -103,11 +103,24 @@ def test_names_that_dont_resolve_while_the_way_out_works_restart_it():
 
 
 def test_on_no_network_it_restarts_only_with_a_saved_one_in_range():
-    lost = Check(link=False, internet=False)
-    _, steps = through(lost, range(0, 100), heard=lambda: True)
+    lost = Check(link=False, internet=False, interface=True)
+    _, steps = through(lost, range(0, 100), heard=lambda: (True, True))
     assert steps == {20: "reset", 90: "reboot"}
-    _, steps = through(lost, range(0, 100), heard=lambda: False)  # the router's off
+    _, steps = through(lost, range(0, 100), heard=lambda: (True, False))  # the router's off, the neighbors on
     assert steps == {20: "reset"}
+
+
+def test_a_radio_that_hears_nothing_at_all_restarts_it():
+    deaf = Check(link=False, internet=False, interface=True)
+    _, steps = through(deaf, range(0, 100), heard=lambda: (False, False))
+    assert steps == {20: "reset", 90: "reboot"}
+
+
+def test_with_wlan0_gone_it_restarts_without_scanning():
+    gone = Check(link=False, internet=False, interface=False)  # 2026-11-16: the chip dropped out for 11 days
+    new, steps = through(gone, range(0, 100))
+    assert steps == {20: "reset", 90: "reboot"}
+    assert run(new, gone, 100)[1] is None  # and not again for 6 h
 
 
 def test_a_restart_needs_a_reset_first():
@@ -173,6 +186,7 @@ def test_pausing_ends_an_outage_but_keeps_the_restart_and_addresses():
     (Check(link=True, dns=False, internet=False, route=None, router=True), None),
     (GOOD, None),
     (Check(), None),
+    (Check(link=False, internet=False, interface=False), "its Wi-Fi interface is gone"),
 ])
 def test_whose_fault(check, ours):
     assert fault(check, never_heard) == ours
@@ -187,6 +201,12 @@ def test_a_log_line():
     assert line == "2026-11-12T05:08:00-08:00,Beach  House,02:00:00:00:00:02,-65,1,0,0,,0,reset (no internet): ok"
     assert len(line.split(",")) == len(watchdog.LOG_HEADER.split(","))
     assert watchdog.log_line(at(0), watchdog.Radio(), Check(), "paused: low power").endswith(",,,,,,,,,paused: low power")
+
+
+def test_a_missing_wlan0_goes_in_the_log():
+    gone = Check(link=False, internet=False, interface=False)
+    assert watchdog.log_line(at(0), watchdog.Radio(), gone, "").endswith(",,,,0,,0,,,no wlan0")
+    assert watchdog.log_line(at(0), watchdog.Radio(), gone, "restart: x").endswith(",no wlan0; restart: x")
 
 
 def test_the_log_is_trimmed(tmp_path, monkeypatch):
@@ -311,10 +331,16 @@ class FakeRun:
         return any(text in " ".join(c) for c in self.calls)
 
 
-def test_reset_turns_the_radio_off_and_on_and_waits_for_a_network():
+@pytest.fixture
+def sys_net(tmp_path):
+    (tmp_path / "net" / "wlan0").mkdir(parents=True)
+    return tmp_path / "net"
+
+
+def test_reset_turns_the_radio_off_and_on_and_waits_for_a_network(sys_net):
     run = FakeRun()
     links = iter([False, False, True])
-    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: next(links))
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: next(links), sys_net=sys_net)
     note = pi.reset()
     assert note.startswith("radio off and on, back on")
     assert run.calls[0] == ["sudo", "-n", "nmcli", "radio", "wifi", "off"]
@@ -322,31 +348,76 @@ def test_reset_turns_the_radio_off_and_on_and_waits_for_a_network():
     assert not run.ran("connection up")
 
 
-def test_reset_joins_the_strongest_saved_network_when_nothing_comes_back():
+def test_reset_joins_the_strongest_saved_network_when_nothing_comes_back(sys_net):
     run = FakeRun(scan="Neighbor:90:WPA2\nAttic:60:WPA2\nHome:50:WPA2\n", saved=("Home", "Attic"))
-    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False)
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False, sys_net=sys_net)
     assert pi.reset() == "radio off and on, then joined Attic"
     assert run.calls[-1][:4] == ["sudo", "-n", "nmcli", "--wait"] and run.calls[-1][-1] == "Attic-uuid"
 
 
-def test_reset_with_no_saved_network_in_range_says_so():
+def test_reset_with_no_saved_network_in_range_says_so(sys_net):
     run = FakeRun(scan="Neighbor:90:WPA2\n", saved=("Home",))
-    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False)
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False, sys_net=sys_net)
     assert pi.reset() == "radio off and on, still off; no saved network in range"
     assert not run.ran("connection up")
 
 
-def test_reset_stops_when_the_radio_wont_switch():
+def test_reset_stops_when_the_radio_wont_switch(sys_net):
     run = FakeRun(fail=("radio wifi off",))
-    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: True)
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: True, sys_net=sys_net)
     assert pi.reset() == "radio off failed: nope"
     assert len(run.calls) == 1
 
 
-def test_on_no_network_the_check_goes_no_further():
-    pi = watchdog.Pi(run=FakeRun(), link=lambda: False)
-    assert pi.check(["198.51.100.1"]) == Check(link=False, internet=False)
+@pytest.fixture
+def sys_module(tmp_path):
+    """brcmfmac loaded, held by its vendor module, as on the Pi (kernel 6.18)."""
+    (tmp_path / "module" / "brcmfmac" / "holders" / "brcmfmac_cyw").mkdir(parents=True)
+    return tmp_path / "module"
+
+
+def test_with_wlan0_gone_a_reset_reloads_the_driver(tmp_path, sys_module):
+    net = tmp_path / "net"
+    run = FakeRun()
+
+    def sleep(seconds):  # the chip comes back a moment after the driver loads
+        if run.ran("modprobe brcmfmac"):
+            (net / "wlan0").mkdir(parents=True, exist_ok=True)
+    links = iter([False, True])
+    pi = watchdog.Pi(run=run, sleep=sleep, link=lambda: next(links), sys_net=net, sys_module=sys_module)
+    assert pi.reset().startswith("Wi-Fi driver reloaded, back on")
+    assert run.calls[:2] == [["sudo", "-n", "modprobe", "-r", "brcmfmac_cyw", "brcmfmac"],
+                             ["sudo", "-n", "modprobe", "brcmfmac"]]
+    assert not run.ran("radio wifi")
+
+
+def test_with_the_driver_not_loaded_a_reset_only_loads_it(tmp_path):
+    run = FakeRun()
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False, sys_net=tmp_path / "net",
+                     sys_module=tmp_path / "module")
+    assert pi.reset() == "Wi-Fi driver reloaded, still no wlan0"
+    assert run.calls == [["sudo", "-n", "modprobe", "brcmfmac"]]
+
+
+def test_a_driver_that_wont_unload_is_left_alone(tmp_path, sys_module):
+    run = FakeRun(fail=("modprobe -r",))
+    pi = watchdog.Pi(run=run, sleep=lambda s: None, link=lambda: False, sys_net=tmp_path / "net", sys_module=sys_module)
+    assert pi.reset() == "Wi-Fi driver reload failed: couldn't unload it: nope"
+    assert len(run.calls) == 1
+
+
+def test_on_no_network_the_check_goes_no_further(sys_net, tmp_path):
+    pi = watchdog.Pi(run=FakeRun(), link=lambda: False, sys_net=sys_net)
+    assert pi.check(["198.51.100.1"]) == Check(link=False, internet=False, interface=True)
+    gone = watchdog.Pi(run=FakeRun(), link=lambda: False, sys_net=tmp_path / "empty")
+    assert gone.check([]) == Check(link=False, internet=False, interface=False)
     assert watchdog.Pi(run=FakeRun(), link=lambda: None).check([]) == Check()
+
+
+@pytest.mark.parametrize("scan, heard", [("", (False, False)), ("Neighbor:90:WPA2\n", (True, False)),
+                                         ("Neighbor:90:WPA2\nHome:50:WPA2\n", (True, True))])
+def test_what_the_radio_hears(scan, heard):
+    assert watchdog.Pi(run=FakeRun(scan=scan, saved=("Home",))).heard() == heard
 
 
 def test_with_no_internet_the_check_pings_the_router(monkeypatch, tmp_path):
@@ -452,6 +523,20 @@ def test_an_outage_is_reset_then_restarted_after_status_is_saved(frame, monkeypa
     assert notes == {"05:28": "reset (no internet since 05:08): radio off and on (simulated)",
                      "06:38": "restart: the router doesn't answer"}
     assert saved_at_restart["reboot_at"] == "2026-11-12T06:38:00-08:00"
+
+
+def test_wlan0_gone_is_marked_logged_reloaded_and_restarted(frame):
+    from photopainter.hotspot import FakeNetwork
+
+    frame.wifi(connected=False, interface=False)  # 2026-11-16: the chip dropped out
+    for m in range(0, 91):
+        frame.tick(m, network=FakeNetwork(frame.dir))
+    assert len(frame.log) == 91 and all(line[-1].startswith("no wlan0") for line in frame.log)
+    notes = {line[0][11:16]: line[-1] for line in frame.log if line[-1] != "no wlan0"}
+    assert notes == {"05:28": "no wlan0; reset (no internet since 05:08): Wi-Fi driver reloaded (simulated)",
+                     "06:38": "no wlan0; restart: its Wi-Fi interface is gone"}
+    assert frame.status["wifi"]["mark"] is True and frame.status["wifi"]["internet"] is False
+    assert frame.fetches == 0
 
 
 def test_a_reset_that_works_ends_the_outage(frame):

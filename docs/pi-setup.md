@@ -135,7 +135,10 @@ networks sets a line for that screen, such as who to call.
 
 A connection that's up but passes nothing is the watchdog's (`src/photopainter/watchdog.py`): after
 20 minutes without the internet it turns the radio off and on, and after 90, if the frame itself
-looks at fault, it restarts the Pi. `~/.cache/photopainter/wifi.csv` has a line a minute: the network,
+looks at fault, it restarts the Pi. If the Wi-Fi chip drops out and `wlan0` is gone (`ip link` has no
+`wlan0`), it reloads the driver instead of switching the radio (`sudo modprobe -r brcmfmac_cyw
+brcmfmac && sudo modprobe brcmfmac` by hand). Tailscale keeps what it couldn't send while offline in
+`/var/lib/tailscale/tailscaled.log*.txt`, which outlasts the journal. `~/.cache/photopainter/wifi.csv` has a line a minute: the network,
 its signal, and whether the router and the internet answered. `scripts/deploy.sh` also installs two
 files: `deploy/network/photopainter-wifi.conf` turns Wi-Fi power saving off, and
 `deploy/journald/90-photopainter.conf` keeps the journal across restarts, which Raspberry Pi OS

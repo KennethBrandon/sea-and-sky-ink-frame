@@ -523,7 +523,7 @@ class _Tick:
                 if check.link is None:  # no radio here, like the Mac
                     return
                 new, step = watchdog.decide(prev, check, self.now, uptime_s=self.watch.uptime_s(),
-                                            enabled=self.watch.enabled(), heard_saved=self.watch.heard_saved)
+                                            enabled=self.watch.enabled(), heard=self.watch.heard)
             radio = self.watch.radio()
         except Exception as exc:  # noqa: BLE001
             self.error("watchdog", f"{type(exc).__name__}: {exc}", level=logging.WARNING)

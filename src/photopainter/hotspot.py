@@ -2,7 +2,8 @@
 
 **An outage needs nobody.** Tides are cached for weeks, and photos and the sky are local, so
 the frame carries on, and NetworkManager joins a saved network again when it comes back. When it
-doesn't, or the connection is up and passes nothing, the watchdog steps in (`watchdog.py`). Nothing
+doesn't, or the connection is up and passes nothing, or the Wi-Fi chip drops out altogether, the
+watchdog steps in (`watchdog.py`). Nothing
 here turns the hotspot on by itself, because the radio can't look for the home network while
 it's up. After `MARK_AFTER_MINUTES` without Wi-Fi the screens drawn from then on carry a small
 mark (`render/battery_badge.py`), with no refresh of its own, and it goes at the next redraw
@@ -63,6 +64,7 @@ SSID_SUFFIX = "-Setup"
 MAX_SCAN = 20
 PROFILE_UUID = "0f4c5b1e-6a53-4d3e-9b1a-7c2f5d8e4a10"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+PI_MODEL = Path("/proc/device-tree/model")
 SIOCGIFADDR = 0x8915
 
 WRONG_PASSWORD, NOT_FOUND, FAILED = "wrong_password", "not_found", "failed"
@@ -96,13 +98,23 @@ def _has_ipv4(iface: str) -> bool:
     return True
 
 
-def link_up(iface: str = IFACE, sys_net: Path = Path("/sys/class/net")) -> bool | None:
-    """On a network with an address? None where there's no such radio (the Mac). A file read
-    and one ioctl, as cheap as nothing in a tick that runs every minute."""
+def on_a_pi(model: Path = PI_MODEL) -> bool:
+    """A Raspberry Pi, by its device tree's model ("Raspberry Pi Zero 2 W Rev 1.0")."""
+    try:
+        return model.read_bytes().startswith(b"Raspberry Pi")
+    except OSError:
+        return False
+
+
+def link_up(iface: str = IFACE, sys_net: Path = Path("/sys/class/net"), model: Path = PI_MODEL) -> bool | None:
+    """On a network with an address? None where there's no such radio (the Mac). A Pi's Wi-Fi is
+    built in, so a Pi with no `wlan0` is off Wi-Fi: its driver has lost the chip, as it did for 11
+    days from 2026-11-16 (`watchdog.py`). A file read and one ioctl, as cheap as nothing in a tick
+    that runs every minute."""
     try:
         operstate = (sys_net / iface / "operstate").read_text(encoding="ascii").strip()
     except OSError:
-        return None
+        return False if on_a_pi(model) else None
     return operstate == "up" and _has_ipv4(iface)
 
 
