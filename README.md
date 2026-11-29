@@ -361,7 +361,8 @@ Sometimes a Raspberry Pi stays on its network while nothing gets through, or its
 out altogether. A watchdog checks for the internet every minute. After 20 minutes without it, the
 frame turns its Wi-Fi off and on, or reloads the Wi-Fi driver if the chip has dropped out. After 90,
 if the problem looks like the frame's own rather than the house's internet, it restarts itself, at
-most every 6 hours.
+most every 6 hours. A chip that has dropped out comes back only with a restart, so then the restart
+comes a minute after the driver reload.
 
 If the network changes for good, with a new router, a new password or a move, the frame can't
 reconnect without help. **Hold Back for a second** and it starts its own hotspot with a new
@@ -576,7 +577,7 @@ and another coastline would need its own versions.
 - **The harbor chart is not for navigation.**
 - **The clock needs the network after a power cut** until an RTC coin cell is fitted.
 - **Wi-Fi setup is new.** On the frame, the QR code was up 39 seconds after the button was held, and an Android phone joined from it. An iPhone, and joining a network from the setup page, haven't been tested yet.
-- **The Wi-Fi watchdog is new.** Its checks run every minute, but a reset or a restart hasn't happened on the frame yet, nor a reload of the Wi-Fi driver for a chip that drops out, which once kept the frame offline for 11 days until it was switched off and on. Wi-Fi power saving is off for it, which costs a little battery time.
+- **The Wi-Fi watchdog is new.** Its checks run every minute. It has brought the frame back once by itself, with a restart after the Wi-Fi chip crashed (the same fault once kept the frame offline for 11 days until it was switched off and on), but it hasn't yet had to turn the radio off and on, and what makes the chip crash isn't known. Wi-Fi power saving is off for it, which costs a little battery time.
 
 ---
 

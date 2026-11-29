@@ -116,11 +116,27 @@ def test_a_radio_that_hears_nothing_at_all_restarts_it():
     assert steps == {20: "reset", 90: "reboot"}
 
 
-def test_with_wlan0_gone_it_restarts_without_scanning():
-    gone = Check(link=False, internet=False, interface=False)  # 2026-11-16: the chip dropped out for 11 days
-    new, steps = through(gone, range(0, 100))
-    assert steps == {20: "reset", 90: "reboot"}
-    assert run(new, gone, 100)[1] is None  # and not again for 6 h
+GONE = Check(link=False, internet=False, interface=False)  # 2026-11-16 and 11-28: the Wi-Fi chip crashed
+
+
+def test_with_wlan0_gone_it_restarts_on_the_tick_after_the_reset_without_scanning():
+    new, steps = through(GONE, range(0, 100))
+    assert steps == {20: "reset", 21: "reboot"}  # a driver reload can't find a crashed chip
+    assert run(new, GONE, 100)[1] is None  # and not again for 6 h
+
+
+def test_with_wlan0_gone_soon_after_boot_the_restart_waits_for_30_minutes_up():
+    prev, steps = through(GONE, range(0, 100), uptime_s=600)
+    assert steps == {20: "reset"}
+    _, step = run(prev, GONE, 100)
+    assert step.kind == "reboot"
+
+
+def test_wlan0_going_after_a_reset_restarts_it_at_once():
+    prev, steps = through(OFF_ROUTER, range(0, 30))
+    assert steps == {20: "reset"}
+    _, step = run(prev, GONE, 30)
+    assert step.kind == "reboot" and step.why == "its Wi-Fi interface is gone"
 
 
 def test_a_restart_needs_a_reset_first():
@@ -534,7 +550,7 @@ def test_wlan0_gone_is_marked_logged_reloaded_and_restarted(frame):
     assert len(frame.log) == 91 and all(line[-1].startswith("no wlan0") for line in frame.log)
     notes = {line[0][11:16]: line[-1] for line in frame.log if line[-1] != "no wlan0"}
     assert notes == {"05:28": "no wlan0; reset (no internet since 05:08): Wi-Fi driver reloaded (simulated)",
-                     "06:38": "no wlan0; restart: its Wi-Fi interface is gone"}
+                     "05:29": "no wlan0; restart: its Wi-Fi interface is gone"}
     assert frame.status["wifi"]["mark"] is True and frame.status["wifi"]["internet"] is False
     assert frame.fetches == 0
 

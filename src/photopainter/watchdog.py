@@ -13,6 +13,12 @@ whole time, until it was switched off and on. This read a missing `wlan0` as a m
 Wi-Fi, like the Mac, and stood down without a line in its log; so did the no-Wi-Fi mark. On a Pi
 a missing `wlan0` now counts as off Wi-Fi (`hotspot.link_up`), and as the frame's own fault.
 
+On 2026-11-28 the journal caught it happening: the chip's firmware crashed (`brcmf_fw_crashed`),
+the chip fell off the SDIO bus (`mmc1: card 0001 removed`), and reloading the driver couldn't find
+it (`mmc1: Failed to initialize a non-removable card`). The restart 90 minutes in brought it back
+as the Pi booted, and the frame was online a minute later. So with `wlan0` gone, the restart now
+comes on the tick after the reset, not `REBOOT_AFTER` in.
+
 **Every tick** (on the Pi, and not while Wi-Fi is off or busy on purpose: low power, the setup
 hotspot, a nearly flat battery) it checks, cheapest first:
 
@@ -37,12 +43,13 @@ restart ends it. With no internet the tick doesn't fetch: every fetch would fail
    on a network within `REJOIN_WAIT_S`, it joins the strongest saved network it hears by name,
    which gets past NetworkManager having given up on it. With `wlan0` gone there's no radio to
    switch, so the Wi-Fi driver (`DRIVER`) is unloaded and loaded again instead, which brings the
-   interface back if the chip answers. Again every `RESET_EVERY` while it lasts.
+   interface back if the chip still answers (a crashed one doesn't). Again every `RESET_EVERY`
+   while it lasts.
 2. Still no internet `REBOOT_AFTER` after it went, a reset already tried, and the fault looks like
    the frame's own (`fault()`): its router doesn't answer, or names don't resolve while the way out
    works, or it's on no network while a saved one is in range, or its radio hears no networks at
-   all, or `wlan0` is gone. Then it *restarts* the Pi, once
-   it has been up `MIN_UPTIME` and the watchdog hasn't restarted it in the last `REBOOT_EVERY`.
+   all. With `wlan0` gone it doesn't wait: a reset already tried is enough. Then it *restarts* the
+   Pi, once it has been up `MIN_UPTIME` and the watchdog hasn't restarted it in the last `REBOOT_EVERY`.
    The restart comes at the very end of the tick, after the panel has gone to sleep and
    status.json is on disk.
 
@@ -213,8 +220,9 @@ def decide(prev: dict | None, check: Check, now: datetime, *, uptime_s: float | 
     if not enabled:
         return out, None
     offline = now - since
+    gone = check.interface is False  # only a restart brings the chip back (2026-11-28)
 
-    if (reset_at is not None and offline >= REBOOT_AFTER and uptime_s is not None
+    if (reset_at is not None and (offline >= REBOOT_AFTER or gone) and uptime_s is not None
             and uptime_s >= MIN_UPTIME.total_seconds()
             and (reboot_at is None or now - reboot_at >= REBOOT_EVERY)):  # one in the future blocks too
         why = fault(check, heard)

@@ -685,7 +685,7 @@ and the frame stays plugged in (PRD.md D1). What's built:
   Wi-Fi reset (radio off and on, then the strongest saved network it hears, by name), again every
   2 h. 90 minutes, a reset tried, and the fault the frame's own (its router silent, names failing
   while a remembered address answers, on no network with a saved one in range, a radio that hears no
-  networks at all, or `wlan0` gone): a restart, after 30 minutes up and at most every 6 h. Never a restart for the house's internet, which a restart
+  networks at all; with `wlan0` gone the next minute after the reset): a restart, after 30 minutes up and at most every 6 h. Never a restart for the house's internet, which a restart
   can't fix and which would cost the clock until NTP is back (photos only, no RTC yet). With no
   internet the tick doesn't fetch. Paused in low power, with the setup hotspot up and on a nearly
   flat battery. `deploy.sh` also turns Wi-Fi power saving off (on by default on the Pi, a known
@@ -693,7 +693,7 @@ and the frame stays plugged in (PRD.md D1). What's built:
   `/boot/firmware/photopainter-no-watchdog` turns the steps off, not the checks or the log. To
   simulate it: `echo '{"connected": true, "internet": false, "router": false}' > $S/fake_wifi.json`,
   then `tick --fake-panel --at` a minute apart (`watchdog.Fake` lists the other switches). A reset
-  and a restart haven't happened on the Pi yet.
+  of the radio hasn't happened on the Pi yet; a driver reload and a restart have (2026-11-28, below).
   From 2026-11-16 the frame was off for 11 more days a different way, until it was switched off and
   on: the Wi-Fi chip dropped out and `wlan0` vanished, the Pi running and refreshing throughout. The
   watchdog read a missing `wlan0` as no radio, like the Mac, and stood down without a line in
@@ -701,9 +701,14 @@ and the frame stays plugged in (PRD.md D1). What's built:
   (`/var/lib/tailscale/tailscaled.log*.txt`, "no interfaces up" for 11 days), since the 100 MB journal
   had already dropped the start (now 1 GB). On a Pi a missing `wlan0` now counts as off Wi-Fi
   (`hotspot.link_up`, `on_a_pi`): the mark after 10 minutes, then a reset that reloads the Wi-Fi driver
-  (`modprobe -r brcmfmac_cyw brcmfmac`, `modprobe brcmfmac`), then the restart. The reload has only
-  been dry-run on the Pi (`modprobe -n`), and whether a restart without a power cut brings the chip back
-  isn't known. Simulate it with `{"connected": false, "interface": false}`.
+  (`modprobe -r brcmfmac_cyw brcmfmac`, `modprobe brcmfmac`), then the restart. On 2026-11-28 it
+  happened again and the persistent journal caught the cause: the chip's firmware crashed
+  (`brcmf_fw_crashed`) after three quick disconnects the Pi made itself, with a normal signal and no
+  under-voltage, and the chip fell off the SDIO bus (`mmc1: card 0001 removed`). The reload at 20
+  minutes couldn't find it (`mmc1: Failed to initialize a non-removable card`); the restart at 90 brought
+  it back as the Pi booted, online a minute later, with no power cut. So with `wlan0` gone the restart
+  now comes on the tick after the reset, about 21 minutes in. Simulate it with
+  `{"connected": false, "interface": false}`.
 - **Help on the dashboard** (Owner, 2026-11-07): a box saying in plain words what the buttons do, for
   the Viewer, with a drawing of the frame's back, measured from the Owner's photo: the black plate, the
   Pi, the stand and the buttons to scale (`docs/hardware.md` "Buttons"). Their labels sit above the frame
