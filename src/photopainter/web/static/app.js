@@ -40,6 +40,10 @@ const S = {
   viewerUrl: null,
   batteryHeld: false,   // a finger or button is on the battery chart, reading it
   batteryStale: false,  // new battery data came while it was: draw it on release
+  wifiLog: null,        // /api/wifi/history, loaded once a tick
+  wifiKey: null,
+  wifiHeld: false,      // the same two for the Wi-Fi chart
+  wifiStale: false,
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -172,6 +176,7 @@ function renderStatus() {
   renderAlerts(st);
   renderMode(st);
   renderHealth(st);
+  maybeLoadWifiHistory(st);
   renderBatteryNow(st);
   maybeLoadBattery(st);
   renderConfigError(st);
@@ -2082,6 +2087,283 @@ function renderHealth(st) {
   }));
 }
 
+/* --- Health's Wi-Fi history: the last 5 days of wifi.csv (wifi_history.py) ------------ */
+
+/* A length of time to the nearest minute: a 117 s blip reads "2 min". */
+function minutes(s) { return duration(Math.round(s / 60) * 60 || 60); }
+
+const WIFI_WORDS = { online: "online", offline: "no internet", chip: "Wi-Fi chip down",
+  paused: "Wi-Fi off on purpose", none: "no record" };
+
+/* The outage's cause, then each thing the watchdog did and whether it worked, then how it ended. */
+function outageText(o) {
+  const cause = { chip: "Wi-Fi chip dropped out.", off_network: "Off the Wi-Fi network.",
+    router: "Router didn't answer.", dns: "Names didn't resolve, though the way out worked.",
+    internet: "The house's internet was out (the router answered).", unknown: "No internet." }[o.cause];
+  const steps = o.steps.map((s) => {
+    const what = s.kind === "restart" ? "restart" : s.driver ? "driver reload" : "Wi-Fi off and on";
+    return `${time(s.t)} ${what} ${s.failed ? "failed" : s.worked ? "fixed it" : "didn't help"}`;
+  });
+  const end = o.ended === null ? "Still going."
+    : o.ended === "gap" ? "Then the log stops: the frame was switched off or lost power."
+    : o.ended === "paused" ? "Then Wi-Fi went off on purpose."
+    : o.fixed_by === "itself" ? (steps.length ? "Then it came back by itself." : "Came back by itself.") : "";
+  return [cause, steps.length ? `${steps.join("; ")}.` : "", end].filter(Boolean).join(" ");
+}
+
+/* Health's group head: the state now, the share online, the last real outage (not a blip). */
+function wifiLine(d) {
+  const n = d.now;
+  const since = n.since ? minutes((new Date(d.to) - new Date(n.since)) / 1000) : "";
+  const head = n.state === "offline" ? `No internet for ${since}` : n.state === "chip" ? `Wi-Fi chip down for ${since}`
+    : n.state === "paused" ? "Wi-Fi off on purpose" : n.state === "online" ? "Online" : "No recent lines";
+  const bits = [head];
+  if (d.online_percent !== null && d.logged_s >= 3600) bits.push(`${Math.round(d.online_percent)} % online`);
+  const last = d.outages.filter((o) => !o.short && o.end).pop();
+  if (last) bits.push(`last outage ${dayTime(last.start)}, ${minutes(last.seconds)}`);
+  else if (d.logged_s >= 3600) bits.push("no outages");
+  return bits.join(" · ");
+}
+
+function maybeLoadWifiHistory(st) {
+  const key = st.updated_at || "none";  // a tick adds a line
+  if (key === S.wifiKey) return;
+  S.wifiKey = key;
+  loadWifiHistory();
+}
+
+async function loadWifiHistory() {
+  try {
+    S.wifiLog = await api("GET", "/api/wifi/history");
+  } catch (e) {
+    $("#wifi-history-sum").textContent = e.message;
+    return;
+  }
+  renderWifiHistory(S.wifiLog);
+}
+
+const WIFI_HINT = "Drag along the chart to read a time";
+
+function renderWifiHistory(d) {
+  if (S.wifiHeld) { S.wifiStale = true; return; }
+  const sum = $("#wifi-history-sum");
+  sum.textContent = wifiLine(d);
+  sum.classList.toggle("bad", d.now.state === "offline" || d.now.state === "chip");
+  const any = d.spans.length > 0;
+  const readout = $("#wifi-readout");
+  readout.classList.remove("live");
+  readout.textContent = any ? WIFI_HINT : "No lines in the Wi-Fi log in the last 5 days.";
+  $("#wifi-chart").replaceChildren(...(any ? [wifiChart(d)] : []));
+  $("#wifi-key").hidden = !any;
+  $("#wifi-download").hidden = !any;
+
+  // Newest first: the outages and the stretches with no record; blips folded into one line.
+  const items = [
+    ...d.outages.filter((o) => !o.short).map((o) => ({ t: o.start, node: outageRow(o) })),
+    ...d.gaps.map((g) => ({ t: g.last ? g.start : g.end, node: gapRow(g) })),
+  ].sort((a, b) => new Date(b.t) - new Date(a.t));
+  const blips = d.outages.filter((o) => o.short).reverse();
+  const rows = items.map((i) => i.node);
+  if (blips.length) {
+    rows.push(el("p", { class: "small muted wifi-blips" },
+      `Also ${blips.length === 1 ? "a blip" : `${blips.length} blips`} under 5 minutes, `
+      + `${blips.length === 1 ? "over" : "each over"} by itself: ${blips.map((o) => dayTime(o.start)).join(", ")}.`));
+  }
+  if (any && !items.length && !blips.length) rows.push(el("p", { class: "small muted" }, "No outages in the last 5 days."));
+  $("#wifi-outages").replaceChildren(...rows);
+}
+
+function outageRow(o) {
+  const glyphs = [o.kind === "chip" ? "chip" : "globe-off", ...o.steps.some((s) => s.kind === "restart") ? ["restart"] : []];
+  return el("div", { class: `outage ${o.kind}${o.end ? "" : " ongoing"}` },
+    el("span", { class: "o-when" }, o.end ? dayTime(o.start) : `Since ${dayTime(o.start)}`),
+    el("span", { class: "o-len" }, o.end ? minutes(o.seconds) : `${minutes(o.seconds)} so far`),
+    el("span", { class: "o-what" }, wifiGlyphs(glyphs, o.kind), outageText(o)));
+}
+
+function gapRow(g) {
+  const text = g.first ? "No record before this: the frame was off, or not logging yet."
+    : g.last ? "No lines since: the frame isn't logging."
+    : "No record: the frame was off, or not logging.";
+  return el("div", { class: "outage gap" },
+    el("span", { class: "o-when" }, dayTime(g.last ? g.start : g.end)),
+    el("span", { class: "o-len" }, g.first ? "" : minutes(g.seconds)),
+    el("span", { class: "o-what" }, text));
+}
+
+/* Our own small glyphs, drawn in a 16 px box: the chip, the internet out, a restart. */
+const GLYPHS = {
+  chip: [["rect", { x: 4.5, y: 4.5, width: 7, height: 7, rx: 1.2 }],
+    ["path", { d: "M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14" }]],
+  "globe-off": [["circle", { cx: 8, cy: 8, r: 5.5 }], ["path", { d: "M2.5 8h11M8 2.5c-2.4 2.6-2.4 8.4 0 11M8 2.5c2.4 2.6 2.4 8.4 0 11" }],
+    ["path", { d: "M2.3 13.7 13.7 2.3", class: "slash" }]],
+  restart: [["path", { d: "M12.9 9.6A5 5 0 1 1 11.6 4.3" }], ["path", { d: "M12.4 1.6v3.3H9.1" }]],
+};
+
+function svgNode(tag, attrs, ...kids) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  for (const k of kids) n.append(k);
+  return n;
+}
+
+function glyph(name, x, y, size = 14) {
+  return svgNode("g", { transform: `translate(${x} ${y}) scale(${size / 16})`, class: `glyph ${name}` },
+    ...GLYPHS[name].map(([tag, attrs]) => svgNode(tag, attrs)));
+}
+
+/* The glyphs for the list and the key, as a small inline picture. */
+function wifiGlyphs(names, kind) {
+  const svg = svgNode("svg", { viewBox: `0 0 ${names.length * 16} 16`, width: names.length * 15, height: 15,
+    class: `glyphs ${kind || ""}`, "aria-hidden": "true" });
+  names.forEach((n, i) => svg.append(glyph(n, i * 16, 0, 16)));
+  return svg;
+}
+
+/* The last 5 days (Owner, 2026-11-29, over a mockup): a band of what each minute was (online,
+   no internet, the Wi-Fi chip down, off on purpose, hatched where there's no record), a marker
+   over each outage of 5 minutes or more with what it was and a restart if one fixed it, and the
+   signal under it, shaded where the outages were. Midnights and day names as on the battery
+   chart; dragging along it reads a time. Drawn at the card's width (initWifiChart). */
+function wifiChart(d) {
+  const width = $("#wifi-chart").clientWidth;
+  const W = width >= 240 ? Math.round(width) : 640, L = 30, R = 8;
+  const mT = 2, bT = 24, bB = 46;  // the markers' row, then the band
+  const sT = 68, sB = 124;          // the signal's strip, its label above it
+  const H = sB + 24;
+  const ms = (iso) => new Date(iso).getTime();
+  const t0 = ms(d.from), t1 = ms(d.to);
+  const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R);
+  const dLo = -90, dHi = -50;
+  const yd = (dbm) => sT + (dHi - Math.min(dHi, Math.max(dLo, dbm))) / (dHi - dLo) * (sB - sT);
+  const svg = svgNode("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
+  svg.append(svgNode("defs", {}, svgNode("pattern", { id: "wifi-none", width: 5, height: 5, patternUnits: "userSpaceOnUse",
+    patternTransform: "rotate(45)" }, svgNode("line", { x1: 0, y1: 0, x2: 0, y2: 5, class: "hatch" }))));
+
+  // The band: no record underneath everything, then each stretch over it.
+  svg.append(svgNode("rect", { x: L, y: bT, width: W - L - R, height: bB - bT, fill: "url(#wifi-none)" }));
+  for (const s of d.spans) {
+    const xa = x(ms(s.start)), xb = x(ms(s.end));
+    const w = s.state === "online" ? Math.max(0.5, xb - xa) : Math.max(2, xb - xa);  // a 2-minute blip still shows
+    const at = { x: xa.toFixed(1), y: bT, width: w.toFixed(1), height: bB - bT };
+    svg.append(svgNode("rect", { ...at, class: "w-under" }), svgNode("rect", { ...at, class: `w-${s.state}` }));  // over the hatching
+  }
+
+  // The signal, with the outages shaded behind it and lines every 10 dBm.
+  const real = d.outages.filter((o) => !o.short);
+  for (const o of real) {
+    const xa = x(ms(o.start)), xb = x(o.end ? ms(o.end) : t1);
+    svg.append(svgNode("rect", { x: xa.toFixed(1), y: sT, width: Math.max(2, xb - xa).toFixed(1), height: sB - sT, class: `shade-${o.kind}` }));
+  }
+  for (const v of [-60, -70, -80]) {
+    svg.append(svgNode("line", { x1: L, x2: W - R, y1: yd(v), y2: yd(v), class: "grid" }));
+    svg.append(svgNode("text", { x: L - 4, y: yd(v) + 4, "text-anchor": "end" }, `${v}`));
+  }
+  svg.append(svgNode("text", { x: L, y: sT - 6 }, "Signal, dBm"));
+  const runs = [];
+  for (const p of d.signal) {
+    if (!runs.length || p.after_gap) runs.push([]);
+    runs[runs.length - 1].push(`${x(ms(p.t)).toFixed(1)},${yd(p.dbm).toFixed(1)}`);
+  }
+  for (const pts of runs) {
+    if (pts.length === 1) pts.push(pts[0]);
+    svg.append(svgNode("polyline", { points: pts.join(" "), class: "signal" }));
+  }
+
+  // Midnights and day names, as on the battery chart.
+  const dayOf = new Intl.DateTimeFormat("en-US", { timeZone: tz(), year: "numeric", month: "numeric", day: "numeric" });
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: tz(), weekday: "short" });
+  const QUARTER = 15 * 60 * 1000;
+  const edges = [t0];
+  let day = dayOf.format(t0);
+  for (let t = Math.ceil(t0 / QUARTER) * QUARTER; t <= t1; t += QUARTER) {
+    const dd = dayOf.format(t);
+    if (dd !== day) { edges.push(t); day = dd; }
+  }
+  edges.push(t1);
+  for (let i = 0; i < edges.length - 1; i++) {
+    if (i > 0) svg.append(svgNode("line", { x1: x(edges[i]), x2: x(edges[i]), y1: bT, y2: sB, class: "day" }));
+    const a = x(edges[i]), b = x(edges[i + 1]);
+    if (b - a >= 24) svg.append(svgNode("text", { x: ((a + b) / 2).toFixed(1), y: sB + 16, "text-anchor": "middle" }, weekday.format(edges[i])));
+  }
+
+  // A marker over each real outage, kept apart from the one before it and inside the chart.
+  let right = -Infinity;
+  for (const o of real) {
+    const names = [o.kind === "chip" ? "chip" : "globe-off", ...o.steps.some((s) => s.kind === "restart") ? ["restart"] : []];
+    const w = names.length * 15 + 6;
+    const mid = (x(ms(o.start)) + x(o.end ? ms(o.end) : t1)) / 2;
+    const left = Math.min(Math.max(mid - w / 2, L, right + 2), W - R - w);
+    right = left + w;
+    const g = svgNode("g", { class: `marker ${o.kind}` }, svgNode("rect", { x: left, y: mT, width: w, height: 18, rx: 5 }));
+    names.forEach((n, i) => g.append(glyph(n, left + 3 + i * 15, mT + 2)));
+    svg.append(g, svgNode("line", { x1: mid, x2: mid, y1: mT + 18, y2: bT, class: `marker-stem ${o.kind}` }));
+  }
+
+  // Reading it: what that minute was, and the signal there.
+  const cursor = svgNode("line", { y1: bT, y2: sB, class: "cursor", visibility: "hidden" });
+  const dot = svgNode("circle", { r: 4, class: "cursor-dot", visibility: "hidden" });
+  svg.append(cursor, dot);
+  const sig = d.signal.map((p) => ({ ...p, ms: ms(p.t) }));
+  const spans = d.spans.map((s) => ({ ...s, a: ms(s.start), b: ms(s.end) }));
+  const show = (ev) => {
+    const box = svg.getBoundingClientRect();
+    const sx = Math.min(Math.max((ev.clientX - box.left) / box.width * W, L), W - R);
+    const t = t0 + (sx - L) / (W - L - R) * (t1 - t0);
+    const span = spans.find((s) => s.a <= t && t < s.b);
+    const st = span ? span.state : "none";
+    let near = null;
+    for (const p of sig) if (!near || Math.abs(p.ms - t) < Math.abs(near.ms - t)) near = p;
+    const has = near && Math.abs(near.ms - t) <= d.step_s * 1000 && st !== "none";
+    cursor.setAttribute("x1", sx); cursor.setAttribute("x2", sx);
+    cursor.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", sx);
+    if (has) dot.setAttribute("cy", yd(near.dbm));
+    dot.setAttribute("visibility", has ? "visible" : "hidden");
+    const out = $("#wifi-readout");
+    out.classList.add("live");
+    out.textContent = `${dayTime(new Date(t).toISOString())} · ${WIFI_WORDS[st]}`
+      + (has ? ` · ${Math.round(near.dbm)} dBm, ${signalWord(near.dbm)}` : "");
+  };
+  const hide = () => {
+    cursor.setAttribute("visibility", "hidden");
+    dot.setAttribute("visibility", "hidden");
+    const out = $("#wifi-readout");
+    out.classList.remove("live");
+    out.textContent = WIFI_HINT;
+  };
+  svg.addEventListener("pointerdown", (ev) => {
+    S.wifiHeld = true;
+    try { svg.setPointerCapture(ev.pointerId); } catch (e) { /* the pointer is already gone */ }
+    show(ev);
+  });
+  svg.addEventListener("pointermove", (ev) => { if (S.wifiHeld || ev.pointerType === "mouse") show(ev); });
+  const release = (ev) => {
+    S.wifiHeld = false;
+    if (ev.pointerType !== "mouse" || ev.type === "pointercancel") hide();
+    if (S.wifiStale) { S.wifiStale = false; renderWifiHistory(S.wifiLog); }
+  };
+  svg.addEventListener("pointerup", release);
+  svg.addEventListener("pointercancel", release);
+  svg.addEventListener("pointerleave", () => { if (!S.wifiHeld) hide(); });
+  return svg;
+}
+
+/* Drawn for the card's width: again when the group opens or the width changes. */
+function initWifiChart() {
+  let drawnFor = 0;
+  $("#wifi-key-glyphs").replaceChildren(
+    el("span", {}, wifiGlyphs(["chip"], "chip"), "chip dropped out"),
+    el("span", {}, wifiGlyphs(["globe-off"], "internet"), "internet out"),
+    el("span", {}, wifiGlyphs(["restart"]), "restart"));
+  new ResizeObserver(() => {
+    const w = Math.round($("#wifi-chart").clientWidth);
+    if (!w || Math.abs(w - drawnFor) < 8 || !S.wifiLog) return;
+    drawnFor = w;
+    renderWifiHistory(S.wifiLog);
+  }).observe($("#wifi-chart"));
+}
+
 function frameDate(offsetDays = 0) {
   const [y, mo, d] = S.status.server_time.slice(0, 10).split("-").map(Number);  // the frame's date
   return new Date(Date.UTC(y, mo - 1, d + offsetDays)).toISOString().slice(0, 10);
@@ -2325,6 +2607,7 @@ function init() {
   }
   initBoxes();
   initBatteryChart();
+  initWifiChart();
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { closeViewer(); closeSheet(); }
   });

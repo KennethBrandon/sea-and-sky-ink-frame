@@ -331,6 +331,17 @@
     <div class="box-body">
       <div id="problems" class="problems"></div>
       <dl id="health" class="rows"></dl>
+      <details class="group wifi-history" id="wifi-history">
+        <summary><span>Wi-Fi, last 5 days<span id="wifi-history-sum" class="group-sum"></span></span></summary>
+        <p id="wifi-readout" class="chart-readout small muted"></p>
+        <div id="wifi-chart" class="chart" aria-label="Wi-Fi over the last 5 days: online or not, and the signal; drag along it to read a time"></div>
+        <div id="wifi-key">
+          <p class="chart-key small muted"><span><i class="key w-online"></i>Online</span><span><i class="key w-offline"></i>No internet</span><span><i class="key w-chip"></i>Wi-Fi chip down</span><span><i class="key w-paused"></i>Off on purpose</span><span><i class="key w-none"></i>No record</span></p>
+          <p id="wifi-key-glyphs" class="chart-key small muted"></p>
+        </div>
+        <div id="wifi-outages" class="outages"></div>
+        <p class="small wifi-download"><a id="wifi-download" href="/api/wifi/log.csv" download>Download the log (wifi.csv)</a></p>
+      </details>
       <h3 class="sub-head">Data</h3>
       <dl id="sources" class="rows"></dl>
     </div>

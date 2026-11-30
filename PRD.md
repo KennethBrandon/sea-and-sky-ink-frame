@@ -599,6 +599,7 @@ not-yet-written modules), `pyproject.toml` (add `skyfield`, `flask`),
 | C2 | Tick, photo scene, systemd | C1 | done (PR #4) |
 | W1 | Dashboard API | C1 | done (PR #5) |
 | W2 | Dashboard UI | F1 (API contract; fake data) | done (PR #5) |
+| W3 | Wi-Fi history in Health: the last 5 days of `wifi.csv` charted, with every outage, what the watchdog did and what fixed it (`wifi_history.py`, `/api/wifi/history`) | H10 | built (2026-11-29), over a mockup the Owner approved |
 
 **T1. Day data: tides, weather, surf, moon.** Files: `sources/*.py` (`tides.py`,
 `weather.py`, `surf.py`, and a shared fetch/cache helper if useful), `astro/moon.py`,

@@ -313,7 +313,7 @@ works away from home too.
 - **Every setting,** grouped by screen. Invalid values are rejected before they're saved.
 - **Frame name and Wi-Fi networks,** so you can set it up for a new home before you move it.
 - **Help,** with a labeled drawing of the back of the frame and what each button does.
-- **Health:** a green dot when everything's working, and details on Wi-Fi, clock, CPU temperature, memory and data sources when something isn't.
+- **Health:** a green dot when everything's working, and details on Wi-Fi, clock, CPU temperature, memory and data sources when something isn't. It also charts the last five days of Wi-Fi: when the frame went offline, why, and what brought it back.
 
 <p align="center"><img src="docs/images/dashboard-preview.png" width="860" alt="The dashboard previewing the sea at sunset in a gale, drawn on the wood frame and marked as a preview, with the Sea box open beside it"></p>
 
