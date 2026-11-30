@@ -1248,6 +1248,45 @@ def test_the_battery_chart_has_a_strip_for_the_current(site):
         assert part in chart, part
     css = site.get("/static/style.css").data.decode()
     assert ".chart .amps-in" in css and ".chart .amps-out" in css
+
+
+def test_wifi_history_endpoint(site):
+    from photopainter import watchdog
+    online, gone = watchdog.Check(link=True, dns=True, internet=True), watchdog.Check(link=False, internet=False, interface=False)
+    radio = watchdog.Radio("Home", "02:00:00:00:00:01", -70)
+    for m in range(-60, 0):
+        watchdog.append_log(site.dir, watchdog.log_line(NOW + timedelta(minutes=m), radio, gone if -40 <= m < -10 else online, ""))
+    body = site.get("/api/wifi/history").get_json()
+    assert body["to"] == state.to_iso(NOW) and body["now"]["state"] == "online"
+    assert [s["state"] for s in body["spans"]] == ["online", "chip", "online"]
+    [o] = body["outages"]
+    assert o["kind"] == "chip" and o["seconds"] == 30 * 60 and o["fixed_by"] == "itself"
+    r = site.get("/api/wifi/log.csv")
+    assert r.status_code == 200 and "text/csv" in r.content_type and "attachment" in r.headers["Content-Disposition"]
+    assert r.data.decode().startswith(watchdog.LOG_HEADER)
+
+
+def test_wifi_history_with_no_log(site):
+    body = site.get("/api/wifi/history").get_json()
+    assert body["spans"] == [] and body["outages"] == [] and body["now"]["state"] == "unknown"
+    assert site.get("/api/wifi/log.csv").status_code == 404
+
+
+def test_the_wifi_history_sits_in_health(site):
+    page = site.get("/").data.decode()
+    box = page[page.index('id="health-card"'):page.index('id="help-card"')]
+    assert box.index('id="health"') < box.index('id="wifi-history"') < box.index('id="sources"')
+    for part in ('id="wifi-history-sum"', 'id="wifi-chart"', 'id="wifi-outages"', 'href="/api/wifi/log.csv"'):
+        assert part in box, part
+
+
+def test_no_two_functions_in_app_js_share_a_name(site):
+    """A second `function x` silently replaces the first: the Wi-Fi history's renderWifi once
+    replaced the saved networks' one."""
+    import re
+    js = site.get("/static/app.js").data.decode()
+    names = re.findall(r"^(?:async )?function (\w+)", js, flags=re.M)
+    assert [n for n in set(names) if names.count(n) > 1] == []
     assert "voltage and current over the last 5 days" in site.get("/").data.decode()
 
 

@@ -697,6 +697,49 @@ body.reordering { cursor: grabbing; -webkit-user-select: none; user-select: none
 .chart .amps-dot { fill: var(--ok); }
 .chart .amps-dot.out { fill: var(--warn); }
 
+/* Health's Wi-Fi history: a band of what each minute was, markers over the outages, the signal,
+   then the outages in words. */
+.group.wifi-history { border-top: 1px solid var(--line); margin-top: 8px; }
+.group.wifi-history > summary { padding: 11px 0; }
+.group.wifi-history > summary > span { flex: 1; min-width: 0; padding-right: 10px; }
+.group-sum { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.group-sum.bad { color: var(--bad); }
+.chart .w-under { fill: var(--card); }
+.chart .w-online { fill: var(--ok); fill-opacity: .55; }
+.chart .w-offline { fill: var(--warn); }
+.chart .w-chip { fill: var(--bad); }
+.chart .w-paused { fill: var(--muted); fill-opacity: .35; }
+.chart .hatch { stroke: var(--line); stroke-width: 2; }
+.chart .shade-chip { fill: var(--bad); fill-opacity: .12; }
+.chart .shade-internet { fill: var(--warn); fill-opacity: .14; }
+.chart .signal { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart .marker rect { fill: var(--warn-soft); }
+.chart .marker.chip rect { fill: var(--bad-soft); }
+.chart .marker-stem { stroke: var(--warn); stroke-width: 1; }
+.chart .marker-stem.chip { stroke: var(--bad); }
+.glyph { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.marker .glyph, .glyphs.internet .glyph { stroke: var(--warn); }
+.marker.chip .glyph, .glyphs.chip .glyph { stroke: var(--bad); }
+.glyphs { vertical-align: -3px; margin-right: 5px; }
+.chart-key .key.w-online { background: var(--ok); opacity: .55; }
+.chart-key .key.w-offline { background: var(--warn); }
+.chart-key .key.w-chip { background: var(--bad); }
+.chart-key .key.w-paused { background: var(--muted); opacity: .35; }
+.chart-key .key.w-none { background: repeating-linear-gradient(45deg, var(--line) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--line); }
+#wifi-key-glyphs { margin-top: -4px; }
+/* When and how long on one line, what happened under it at full width; side by side on a wide page. */
+.outage { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.outage .o-what { grid-column: 1 / -1; }
+@media (min-width: 560px) {
+  .outage { grid-template-columns: 6.6em 6em minmax(0, 1fr); }
+  .outage .o-what { grid-column: auto; }
+}
+.outage .o-when, .outage .o-len { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.outage.ongoing .o-when, .outage.ongoing .o-len { color: var(--bad); }
+.outage.gap .o-what { color: var(--muted); }
+.wifi-blips { margin: 0; padding: 8px 0; border-top: 1px solid var(--line); }
+.wifi-download { margin: 0 0 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+
 .problems { display: grid; gap: 6px; margin-bottom: 10px; }
 .problems:empty { display: none; }
 .problem { display: flex; gap: 8px; font-size: 14px; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); }

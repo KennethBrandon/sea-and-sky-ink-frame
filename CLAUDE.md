@@ -112,6 +112,8 @@ src/photopainter/
                     #   setup hotspot's steps (advance -> Outcome), Nmcli on the Pi, FakeNetwork
   watchdog.py       # the Wi-Fi watchdog: an internet check each tick, wifi.csv, decide() -> a Wi-Fi
                     #   reset or a restart; Pi (checks, nmcli, reboot), Fake (fake_wifi.json)
+  wifi_history.py   # wifi.csv read back for Health: stretches online and off, each outage with what
+                    #   the watchdog did and what fixed it, the signal (/api/wifi/history)
   astro/            # Skyfield, loaded lazily; ephemeris = data/de421.bsp, no downloads
     sun.py          # sun_events(): sunrise, sunset, civil dawn/dusk for a day and place
     moments.py      # moment_at(): named moments of a day for previews (sunset, dusk, moon…)
@@ -187,7 +189,8 @@ src/photopainter/
                     #   one line, each with its own Save and, for the screens, a preview;
                     #   then the same kind of box for Battery (reading, low power, chart, settings),
                     #   Frame (what several screens share, name, Wi-Fi, color card), Health
-                    #   (also the dot up top), Help (what the two buttons do, words and a
+                    #   (also the dot up top; in it the last 5 days of Wi-Fi, charted and its
+                    #   outages in words), Help (what the two buttons do, words and a
                     #   drawing; also the ? up top) and last About (© Kenneth Brandon, every
                     #   data credit and software license; data/README.md)
 data/               # fonts/ (DejaVu Sans + license), README.md (sources and licenses),
@@ -694,6 +697,13 @@ and the frame stays plugged in (PRD.md D1). What's built:
   simulate it: `echo '{"connected": true, "internet": false, "router": false}' > $S/fake_wifi.json`,
   then `tick --fake-panel --at` a minute apart (`watchdog.Fake` lists the other switches). A reset
   of the radio hasn't happened on the Pi yet; a driver reload and a restart have (2026-11-28, below).
+  Health shows the log (Owner, 2026-11-29, over a mockup; `wifi_history.py`, `/api/wifi/history`): the
+  last 5 days as a band of online, no internet, the chip down, off on purpose and no record, a marker
+  over each outage of 5 minutes or more (with a restart that fixed it), the signal under it, then each
+  outage in words with what the watchdog did and whether it worked. Blips under 5 minutes, like the
+  router's two minutes at 3:01 am each night, fold into one line. The raw log downloads from
+  `/api/wifi/log.csv`. Not checked on a phone against the frame itself yet, only on the Mac with a copy
+  of its log.
   From 2026-11-16 the frame was off for 11 more days a different way, until it was switched off and
   on: the Wi-Fi chip dropped out and `wlan0` vanished, the Pi running and refreshing throughout. The
   watchdog read a missing `wlan0` as no radio, like the Mac, and stood down without a line in
